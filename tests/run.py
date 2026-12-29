@@ -210,7 +210,7 @@ try:
     time.sleep(2)
     ask("install", {"create": "Create Database"})
     ask("install", {"super": "Set up the Super Administrator", "handle": "boss", "password": password, "email": "boss@example.com"})
-    option(wysiwyg_editor_upload_images=1, wysiwyg_editor_upload_max_size=8000000)
+    option(wysiwyg_editor_upload_images=1, wysiwyg_editor_upload_max_size=8000000, max_rate_ip_uploads=1000, max_rate_user_uploads=1000)
     check("signed in as the administrator", "admin/plugins" in ask("admin") or "Administration" in ask("admin"))
     tests()
     fuzz()
