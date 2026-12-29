@@ -1,0 +1,13 @@
+{
+	"name": "Photo Privacy",
+	"uri": "https://github.com/alexadams6ix/q2a-photo-privacy",
+	"description": "Takes the GPS position and the camera's other notes out of uploaded photos, and turns sideways phone photos upright",
+	"version": "1.0.0",
+	"date": "2026-12-29",
+	"author": "Imagera",
+	"author_uri": "https://imagera.ai",
+	"license": "MIT",
+	"update_uri": "https://raw.githubusercontent.com/alexadams6ix/q2a-photo-privacy/main/metadata.json",
+	"min_q2a": "1.8",
+	"min_php": "7.2"
+}
