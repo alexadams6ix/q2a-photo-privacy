@@ -33,6 +33,6 @@ It sends nothing to any other server.
 ## Tests
 
 `tests/run.py` installs Question2Answer, uploads photos the way its editor does, and compares the stored files with ExifTool and Pillow. It runs
-on GitHub with Question2Answer 1.8.0, 1.8.6 and 1.8.8 and PHP 7.2 to 8.5. `tests/fuzz.php` reads some twenty thousand broken files.
+on GitHub with Question2Answer 1.8.0, 1.8.6 and 1.8.8 and PHP 7.2 to 8.5. `tests/fuzz.php` reads about twelve thousand broken files.
 
 MIT licence. Made by the team of [Imagera](https://imagera.ai). The code was written with AI assistance (Claude Code).

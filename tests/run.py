@@ -183,8 +183,9 @@ def tests():
     page = ask("admin/plugins")
     check("the plugin stands on the admin page", "Photo Privacy" in page and "github.com/alexadams6ix/q2a-photo-privacy" in page)
     link = re.search(r'href="([^"]*show=[0-9a-f]+[^"]*)"', page)
-    form = ask("admin/plugins&" + link[1].replace("&amp;", "&").split("?")[-1].split("#")[0].replace("qa=admin/plugins&", "")) if link else ""
-    check("its settings open with both boxes ticked", len(re.findall(r'name="photo_privacy_\w+_field"[^>]*checked', form)) == 2, form[:0] + str(link and link[1]))
+    form = browser.open(urllib.parse.urljoin(SITE, link[1].replace("&amp;", "&").split("#")[0])).read().decode() if link else ""
+    boxes = re.findall(r'<input[^>]*photo_privacy_\w+_field[^>]*>', form)
+    check("its settings open with both boxes ticked", len(boxes) == 2 and all("checked" in box for box in boxes), str(boxes))
 
 
 def fuzz():
@@ -193,7 +194,8 @@ def fuzz():
     png = WORK / "fuzz.png"
     png.write_bytes(write(save(picture(90, 60, "RGBA"), "PNG"), ".png", *PRIVATE[:7]))
     big = WORK / "big.jpg"
-    big.write_bytes(photo(6, 4032, 3024))
+    noise = Image.merge("RGB", [Image.effect_noise((4032, 3024), 40)] * 3)
+    big.write_bytes(write(save(noise, "JPEG", quality=92), ".jpg", *PRIVATE))
     run = subprocess.run(["php", "-d", "memory_limit=64M", str(HERE / "fuzz.php"), str(file), str(png), str(big)], capture_output=True, text=True)
     print(run.stdout.strip(), run.stderr.strip()[-600:])
     check("broken files never stop the cleaner", run.returncode == 0)
@@ -215,7 +217,7 @@ try:
     tests()
     fuzz()
     log.flush()
-    ours = [line for line in (WORK / "server.log").read_text().splitlines() if re.search("photo", line, re.I) and re.search("PHP (Warning|Notice|Deprecated|Fatal|Parse)", line)]
+    ours = [line for line in (WORK / "server.log").read_text().splitlines() if re.search(r"qa-plugin/photo-privacy|eval\(\)'d code", line) and re.search("PHP (Warning|Notice|Deprecated|Fatal|Parse)", line)]
     check("PHP has nothing to complain about", not ours, "\n".join(ours[:5]))
 finally:
     server.terminate()
