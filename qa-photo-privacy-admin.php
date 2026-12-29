@@ -34,10 +34,12 @@ class qa_photo_privacy_admin
 			);
 		}
 
+		require_once QA_INCLUDE_DIR . 'util/image.php';
 		$fields[] = array(
 			'type' => 'static',
-			'note' => 'Photos that are already on your site stay as they are. Kept on purpose: author, copyright, and the note that a picture was made with AI.'
-				. (function_exists('imagecreatefromstring') ? '' : ' Turning needs PHP\'s GD extension, which is missing here.'),
+			'note' => 'Photos that are already on your site stay as they are. Kept on purpose: author, copyright, the colour profile, and the note that a picture was made with AI. '
+				. 'When Question2Answer shrinks a picture, it drops these as well.'
+				. (qa_has_gd_image() ? '' : ' Turning needs PHP\'s GD extension, which is missing here.'),
 		);
 
 		return array(

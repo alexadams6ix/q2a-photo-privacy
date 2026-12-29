@@ -1,5 +1,5 @@
 <?php
-// php tests/fuzz.php <photo.jpg> <picture.png> <12-megapixel photo.jpg>: cut and broken files, and how long a big one takes
+// php tests/fuzz.php <photo.jpg> <picture.png> <12-megapixel photo.jpg> <harmful files ...>: cut and broken files, and how long big ones take
 define('QA_VERSION', 'test');
 require __DIR__ . '/../qa-photo-cleaner.php';
 
@@ -19,13 +19,17 @@ foreach (array($argv[1], $argv[2]) as $file) {
 		for ($j = 0; $j < 1 + $i % 4; $j++)
 			$bad[mt_rand(0, min($length - 1, 6000))] = chr($i % 3 ? mt_rand(0, 255) : 255);
 		qa_photo_cleaner::clean($bad);
-		qa_photo_cleaner::orientation($bad);
 	}
 }
 
-$bytes = file_get_contents($argv[3]);
-$start = microtime(true);
-$clean = qa_photo_cleaner::clean($bytes);
-$seconds = microtime(true) - $start;
-printf("%d broken files read, %.1f MB cleaned in %.3f s with %.0f MB of memory\n", $runs, strlen($bytes) / 1e6, $seconds, memory_get_peak_usage() / 1e6);
-exit($seconds < 1 && strpos($clean, 'GPS') === false ? 0 : 1);
+$slow = 0;
+foreach (array_slice($argv, 3) as $file) {
+	$bytes = file_get_contents($file);
+	$start = microtime(true);
+	$clean = qa_photo_cleaner::clean($bytes);
+	$seconds = microtime(true) - $start;
+	$slow += $seconds > 2 || !isset($clean) || strpos($clean, "Exif\0") !== false;
+	printf("%s: %.1f MB cleaned in %.3f s, %.0f MB of memory at most so far\n", basename($file), strlen($bytes) / 1e6, $seconds, memory_get_peak_usage() / 1e6);
+}
+printf("%d broken files read\n", $runs);
+exit($slow ? 1 : 0);

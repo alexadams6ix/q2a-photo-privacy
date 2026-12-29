@@ -11,55 +11,42 @@ if (!defined('QA_VERSION')) {
  */
 class qa_photo_cleaner
 {
-	/** PNG chunks that change how the picture looks. Every other optional chunk goes. */
-	const PNG_KEEP = array('tRNS', 'cHRM', 'gAMA', 'iCCP', 'sBIT', 'sRGB', 'cICP', 'mDCV', 'mDCv', 'cLLI', 'cLLi', 'bKGD', 'hIST', 'pHYs', 'sPLT', 'acTL', 'fcTL', 'fdAT');
+	/** The PNG chunks that make up the picture, and those that change how it looks. Every other one goes. */
+	const PNG_KEEP = array('IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'cHRM', 'gAMA', 'iCCP', 'sBIT', 'sRGB', 'cICP', 'mDCV', 'mDCv', 'cLLI', 'cLLi', 'bKGD', 'hIST', 'pHYs', 'sPLT', 'acTL', 'fcTL', 'fdAT');
 
 	/** The longest author or copyright line that is kept, in bytes. */
 	const LONGEST_LINE = 1000;
 
-	/** The clean file, or null if this is no JPEG or PNG. */
-	public static function clean($bytes)
+	/**
+	 * The clean file, or null if this is no JPEG or PNG.
+	 * $orientation becomes the number that says how to turn the picture: 1 (not at all) to 8, as EXIF counts.
+	 */
+	public static function clean($bytes, &$orientation = 1)
 	{
+		$orientation = 1;
 		$parts = self::split($bytes);
 		if (!isset($parts))
 			return null;
 
-		list($type, $pieces, $exif, $marks) = $parts;
+		list($type, $head, $body, $exif, $marks) = $parts;
 		$keep = self::readExif($exif);
+		$orientation = $keep['orientation'];
+		$exifnew = self::writeExif($keep);
 		$ai = self::aiSource($marks);
 
 		if ($type === 'jpg') {
-			$new = '';
-			if ($exifnew = self::writeExif($keep))
-				$new .= self::segment("Exif\0\0" . $exifnew);
+			if ($exifnew !== '')
+				$head .= self::segment("Exif\0\0" . $exifnew);
 			if ($ai)
-				$new .= self::segment("http://ns.adobe.com/xap/1.0/\0" . self::xmp($ai));
-
-			// JFIF's own block has to come first, if there is one
-			$first = isset($pieces[1]) && substr($pieces[1], 0, 2) === "\xff\xe0" ? 2 : 1;
-			array_splice($pieces, $first, 0, array($new));
-			return implode('', $pieces);
+				$head .= self::segment("http://ns.adobe.com/xap/1.0/\0" . self::xmp($ai));
+		} else {
+			if ($exifnew !== '')
+				$head .= self::chunk('eXIf', $exifnew);
+			if ($ai)
+				$head .= self::chunk('iTXt', "XML:com.adobe.xmp\0\0\0\0\0" . self::xmp($ai));
 		}
 
-		$new = '';
-		if ($exifnew = self::writeExif($keep))
-			$new .= self::chunk('eXIf', $exifnew);
-		if ($ai)
-			$new .= self::chunk('iTXt', "XML:com.adobe.xmp\0\0\0\0\0" . self::xmp($ai));
-
-		array_splice($pieces, 2, 0, array($new)); // after the signature and IHDR
-		return implode('', $pieces);
-	}
-
-	/** How the picture has to be turned: 1 (not at all) to 8, as EXIF counts. */
-	public static function orientation($bytes)
-	{
-		$parts = self::split($bytes);
-		if (!isset($parts))
-			return 1;
-
-		$keep = self::readExif($parts[2]);
-		return $keep['orientation'];
+		return $head . $body;
 	}
 
 	/** Turns the GD picture the way its EXIF number asks for. */
@@ -77,7 +64,7 @@ class qa_photo_cleaner
 		return $image;
 	}
 
-	/** @return array|null type, the pieces that stay, the EXIF block, and the texts that may say "made with AI" */
+	/** @return array|null type, what has to stand first, the rest, the EXIF block, and the texts that may say "made with AI" */
 	private static function split($bytes)
 	{
 		if (substr($bytes, 0, 3) === "\xff\xd8\xff")
@@ -90,8 +77,8 @@ class qa_photo_cleaner
 	private static function splitJpeg($bytes)
 	{
 		$length = strlen($bytes);
-		$pieces = array("\xff\xd8");
-		$exif = $xmp = $credentials = '';
+		$head = "\xff\xd8";
+		$body = $exif = $xmp = $credentials = '';
 		$scans = false;
 		$at = 2;
 
@@ -110,8 +97,8 @@ class qa_photo_cleaner
 				continue;
 			}
 			if ($marker === 0xd9) {
-				$pieces[] = "\xff\xd9";
-				return $scans ? array('jpg', $pieces, $exif, array($xmp, $credentials)) : null; // what follows the end goes
+				$body .= "\xff\xd9"; // what follows the end goes
+				break;
 			}
 			if ($at + 4 > $length)
 				break;
@@ -121,92 +108,88 @@ class qa_photo_cleaner
 			if ($size < 2 || $next > $length)
 				break;
 
-			if ($marker >= 0xe0 && $marker <= 0xef || $marker === 0xfe) {
+			if ($marker === 0xda) { // the picture itself: up to the next marker that is no restart
+				$scans = true;
+				$next = self::scanEnd($bytes, $next, $length);
+				$body .= substr($bytes, $at, $next - $at);
+			} elseif ($marker >= 0xc0 && $marker <= 0xcf || $marker >= 0xdb && $marker <= 0xdf) { // tables and sizes
+				$body .= substr($bytes, $at, $next - $at);
+			} elseif ($marker >= 0xe0 && $marker <= 0xef) {
 				$data = substr($bytes, $at + 4, $size - 2);
-				if ($marker === 0xe1 && $exif === '' && strncmp($data, "Exif\0", 5) === 0)
+				if ($marker === 0xe0 && $body === '' && strlen($head) === 2 && $size >= 14 && strncmp($data, "JFIF\0", 5) === 0)
+					$head .= "\xff\xe0" . pack('n', 16) . substr($data, 0, 12) . "\0\0"; // without its small preview
+				elseif ($marker === 0xe1 && $exif === '' && strncmp($data, "Exif\0", 5) === 0)
 					$exif = (string)substr($data, 6);
 				elseif ($marker === 0xe1 && strncmp($data, 'http://ns.adobe.com/', 20) === 0)
 					$xmp .= $data;
+				elseif ($marker === 0xe2 && strncmp($data, "ICC_PROFILE\0", 12) === 0)
+					$body .= substr($bytes, $at, $next - $at);
 				elseif ($marker === 0xeb)
 					$credentials .= $data;
-
-				$stays = $marker === 0xe0 && strncmp($data, "JFIF\0", 5) === 0
-					|| $marker === 0xe2 && strncmp($data, "ICC_PROFILE\0", 12) === 0
-					|| $marker === 0xee && strncmp($data, 'Adobe', 5) === 0;
-				if ($stays)
-					$pieces[] = $marker === 0xe0 ? "\xff\xe0" . pack('n', 16) . substr($data, 0, 12) . "\0\0" : substr($bytes, $at, $next - $at);
-				$at = $next;
-				continue;
+				elseif ($marker === 0xee && $size >= 14 && strncmp($data, 'Adobe', 5) === 0)
+					$body .= "\xff\xee" . pack('n', 14) . substr($data, 0, 12); // says how the colours are stored
 			}
-
-			if ($marker === 0xda) { // the picture itself: up to the next marker that is no restart
-				$scans = true;
-				while (true) {
-					$next = strpos($bytes, "\xff", $next);
-					if ($next === false || $next + 1 >= $length) { // cut off, as browsers accept it too
-						$pieces[] = substr($bytes, $at);
-						$at = $length;
-						break;
-					}
-					$after = ord($bytes[$next + 1]);
-					if ($after === 0 || $after >= 0xd0 && $after <= 0xd7) {
-						$next += 2;
-						continue;
-					}
-					if ($after === 0xff) {
-						$next++;
-						continue;
-					}
-					$pieces[] = substr($bytes, $at, $next - $at);
-					$at = $next;
-					break;
-				}
-				continue;
-			}
-
-			$pieces[] = substr($bytes, $at, $next - $at);
 			$at = $next;
 		}
 
-		return $scans ? array('jpg', $pieces, $exif, array($xmp, $credentials)) : null;
+		return $scans ? array('jpg', $head, $body, $exif, array($xmp, $credentials)) : null;
+	}
+
+	/** Where the picture data that begins at $at ends. A file that was cut off ends with it, as browsers accept it too. */
+	private static function scanEnd($bytes, $at, $length)
+	{
+		while (true) {
+			$at = strpos($bytes, "\xff", $at);
+			if ($at === false || $at + 1 >= $length)
+				return $length;
+			$after = ord($bytes[$at + 1]);
+			if ($after === 0xff)
+				$at++;
+			elseif ($after === 0 || $after >= 0xd0 && $after <= 0xd7)
+				$at += 2;
+			else
+				return $at;
+		}
 	}
 
 	private static function splitPng($bytes)
 	{
 		$length = strlen($bytes);
-		$pieces = array(substr($bytes, 0, 8));
-		$exif = $xmp = $credentials = '';
+		$head = substr($bytes, 0, 8);
+		$body = $exif = $credentials = '';
+		$xmp = null;
 		$data = false;
 		$at = 8;
 
 		while ($at + 12 <= $length) {
 			$size = unpack('N', substr($bytes, $at, 4))[1];
 			$name = substr($bytes, $at + 4, 4);
-			if (($at === 8) !== ($name === 'IHDR'))
+			if (($at === 8) !== ($name === 'IHDR') || $size < 0) // PHP with 32 bits reads big numbers as negative ones
 				return null;
 			if ($size > $length - $at - 12) { // cut off
 				if ($name === 'IDAT')
-					$pieces[] = substr($bytes, $at);
+					$body .= substr($bytes, $at);
 				break;
 			}
 
-			$chunk = substr($bytes, $at, $size + 12);
-			if ($name === 'eXIf')
-				$exif = substr($chunk, 8, $size);
-			elseif ($name === 'iTXt' && strncmp(substr($chunk, 8, 18), "XML:com.adobe.xmp\0", 18) === 0)
-				$xmp .= self::pngText(substr($chunk, 26, $size - 18));
+			if ($name === 'IHDR')
+				$head .= substr($bytes, $at, $size + 12);
+			elseif (in_array($name, self::PNG_KEEP, true))
+				$body .= substr($bytes, $at, $size + 12);
+			elseif ($name === 'eXIf')
+				$exif = substr($bytes, $at + 8, $size);
 			elseif ($name === 'caBX')
-				$credentials .= substr($chunk, 8, $size);
+				$credentials .= substr($bytes, $at + 8, $size);
+			elseif ($name === 'iTXt' && $xmp === null && substr($bytes, $at + 8, 18) === "XML:com.adobe.xmp\0") // there is one at most
+				$xmp = self::pngText(substr($bytes, $at + 26, max(0, $size - 18)));
 
-			if (ord($name[0]) < 97 || in_array($name, self::PNG_KEEP, true)) // a capital letter: the picture needs it
-				$pieces[] = $chunk;
 			if ($name === 'IEND')
-				return array('png', $pieces, $exif, array($xmp, $credentials));
+				break;
 			$data = $data || $name === 'IDAT';
 			$at += $size + 12;
 		}
 
-		return $data ? array('png', $pieces, $exif, array($xmp, $credentials)) : null;
+		return $data ? array('png', $head, $body, $exif, array((string)$xmp, $credentials)) : null;
 	}
 
 	/** The text of an iTXt chunk, after its keyword. */
@@ -214,7 +197,9 @@ class qa_photo_cleaner
 	{
 		$parts = explode("\0", (string)substr($data, 2), 3); // language, translated keyword, text
 		$text = isset($parts[2]) ? $parts[2] : '';
-		return substr($data, 0, 1) === "\1" ? (string)@gzuncompress($text, 1000000) : $text;
+		if (substr($data, 0, 1) !== "\1")
+			return $text;
+		return function_exists('gzuncompress') ? (string)@gzuncompress($text, 1000000) : '';
 	}
 
 	/** @return array orientation, artist and copyright; everything else in the block is ignored */
@@ -230,8 +215,8 @@ class qa_photo_cleaner
 			return $keep;
 
 		$length = strlen($exif);
-		$at = $length >= 8 ? unpack($long, substr($exif, 4, 4))[1] : $length;
-		if ($at + 2 > $length)
+		$at = $length >= 8 ? unpack($long, substr($exif, 4, 4))[1] : 0;
+		if ($at < 8 || $at + 2 > $length)
 			return $keep;
 
 		$rows = unpack($short, substr($exif, $at, 2))[1];
@@ -243,8 +228,10 @@ class qa_photo_cleaner
 					$keep['orientation'] = $value;
 			} elseif (($tag['tag'] === 0x013b || $tag['tag'] === 0x8298) && $tag['type'] === 2 && $tag['count'] <= self::LONGEST_LINE) {
 				$from = $tag['count'] > 4 ? unpack($long, substr($exif, $row + 8, 4))[1] : $row + 8;
-				if ($from + $tag['count'] <= $length)
-					$keep[$tag['tag'] === 0x013b ? 'artist' : 'copyright'] = rtrim(substr($exif, $from, $tag['count']), "\0 ");
+				if ($from < 8 || $from + $tag['count'] > $length)
+					continue;
+				$lines = explode("\0", substr($exif, $from, $tag['count'])); // copyright may have two: photographer and editor
+				$keep[$tag['tag'] === 0x013b ? 'artist' : 'copyright'] = rtrim(implode("\0", array_slice($lines, 0, $tag['tag'] === 0x013b ? 1 : 2)), "\0 ");
 			}
 		}
 
