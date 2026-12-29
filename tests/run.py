@@ -150,7 +150,7 @@ def tests():
     stored = upload("photo.dat", data, shrink=False)
     check("a photo with another name is cleaned and not turned", opened(stored).size == (800, 500) and set(notes(stored)) == OURS, str(notes(stored)))
     data = save(picture(400, 300), "JPEG", quality=95)
-    odd = data[:2] + b"\xff\xe0\0\x09JFIF\0\1\2" + b"\xff\xf3\0\x0eGPS 43.6426" + data[20:]
+    odd = data[:2] + b"\xff\xe0\0\x09JFIF\0\1\2" + b"\xff\xf3\0\x0dGPS 43.6426" + data[20:]
     stored = upload("odd.jpg", odd, shrink=False)
     check("a short JFIF block and an unknown block go, the picture stays", b"43.64" not in stored and opened(stored).tobytes() == opened(data).tobytes())
     colours = save(picture(400, 300).convert("CMYK"), "JPEG", quality=95)
