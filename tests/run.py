@@ -58,6 +58,8 @@ def upload(name, data, shrink=True):
 
 
 def notes(data):
+    if isinstance(data, str):
+        raise SystemExit("Not stored: " + data[:600])
     file = WORK / "look"
     file.write_bytes(data)
     out = subprocess.run(["exiftool", "-j", "-G1", "-a", "-u", "-ee", str(file)], capture_output=True, text=True).stdout
@@ -125,7 +127,6 @@ def tests():
         check(f"orientation {turn}: shrunk to 600 pixels and upright", got.size == want.size and differ(got, want) < 3, f"{got.size} {want.size} {differ(got, want)}")
         check(f"orientation {turn}: no notes in the shrunk file", not {key for key in notes(stored) if not key.startswith("IFD0:Orientation")} or turn == 1 and not re.search("GPS|City|Serial", str(notes(stored))), str(notes(stored)))
 
-    icc = subprocess.run(["exiftool", "-icc_profile", "-b", "-o", "-", "/dev/null"], capture_output=True)
     from PIL import ImageCms
     profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
     data = photo(6, 1200, 900, icc_profile=profile, progressive=True) + b"\0\0\0\x18ftypmp42 a film behind the photo, with its own place"
@@ -218,6 +219,8 @@ try:
     check("PHP has nothing to complain about", not ours, "\n".join(ours[:5]))
 finally:
     server.terminate()
+    if sys.exc_info()[0]:
+        print((WORK / "server.log").read_text()[-3000:])
 print(f"{len(failed)} failed")
 if failed:
     print((WORK / "server.log").read_text()[-3000:])
