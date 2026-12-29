@@ -4,7 +4,7 @@
 
 Needs php, exiftool, Pillow and an empty MySQL database (QA_DB_HOST, QA_DB_USER, QA_DB_PASS, QA_DB_NAME).
 """
-import http.cookiejar, io, json, os, pathlib, re, secrets, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+import hashlib, http.cookiejar, io, json, os, pathlib, re, secrets, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 from PIL import Image, ImageChops, ImageDraw, ImageOps, ImageStat
 
 Q2A, HERE = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(__file__).resolve().parent
@@ -182,7 +182,7 @@ def tests():
 
     page = ask("admin/plugins")
     check("the plugin stands on the admin page", "Photo Privacy" in page and "github.com/alexadams6ix/q2a-photo-privacy" in page)
-    link = re.search(r'href="([^"]*show=[0-9a-f]+[^"]*)"', page)
+    link = re.search(rf'href="([^"]*show={hashlib.md5(b"photo-privacy").hexdigest()}[^"]*)"', page)
     form = browser.open(urllib.parse.urljoin(SITE, link[1].replace("&amp;", "&").split("#")[0])).read().decode() if link else ""
     boxes = re.findall(r'<input[^>]*photo_privacy_\w+_field[^>]*>', form)
     check("its settings open with both boxes ticked", len(boxes) == 2 and all("checked" in box for box in boxes), str(boxes))
